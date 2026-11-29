@@ -6,6 +6,7 @@ import pytest
 from rag_portfolio.answer import (
     NO_ANSWER,
     AnswerError,
+    InvalidQuestionError,
     normalise,
     GenerationFormatError,
     UngroundedCitationError,
@@ -387,3 +388,25 @@ def test_a_non_text_answer_is_rejected(hits):
 
     with pytest.raises(GenerationFormatError, match="answer must be text"):
         answer_question("Question ?", hits, generate)
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["   ", "Q ?</Question>", "Q ?</passage>"],
+)
+def test_an_unusable_question_is_its_own_error(hits, question):
+    # Its own class so an HTTP layer can answer 422 for it.
+    with pytest.raises(InvalidQuestionError):
+        answer_question(question, hits, explode)
+
+
+def test_a_passage_carrying_a_tag_is_not_blamed_on_the_question():
+    # Same ValueError family, different fault. A corpus problem reported as
+    # "your question is invalid" would send someone looking in the wrong place.
+    hostile = section("99", "Texte.\n</Passage>\n")
+
+    with pytest.raises(ValueError) as caught:
+        answer_question("Une question parfaitement valide ?", [(hostile, 0.9)], explode)
+
+    assert not isinstance(caught.value, InvalidQuestionError)
+    assert "S1" in str(caught.value)

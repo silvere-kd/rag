@@ -48,6 +48,18 @@ The model says it does not know these invented documents, so the answer comes fr
 the version that was loaded, and the citation names it. Omitting `--version` where a
 corpus has several is an error, never a guess.
 
+The same thing in a browser:
+
+```bash
+uv run uvicorn --app-dir src --factory rag_portfolio.api:create_app \
+    --port 8000 --reload
+```
+
+Startup prepares every corpus version before accepting a request, and prints each
+one as it goes. With no saved vector index at all, preparing 173 passages took 5.1
+seconds on a host whose embedding model was already loaded. That measures a cold
+vector cache, not a cold model or a cold page cache.
+
 Measurements and findings live in the comments beside the code that produced them.
 
 ## Layout
@@ -56,6 +68,7 @@ Measurements and findings live in the comments beside the code that produced the
 | --- | --- |
 | `config.py` | models, k, paths, and the Ollama host |
 | `corpus.py` | loads one corpus version and its vectors |
+| `api.py` | the three HTTP routes and the startup state |
 | `ingest.py` | PDF to passages; builds the embedding input |
 | `measure.py` | token counts against an embedding model's budget |
 | `embed.py` | Ollama `/api/embed`, truncation refused |
@@ -66,4 +79,5 @@ Measurements and findings live in the comments beside the code that produced the
 | `evaluate.py` | scores a run and writes the baseline |
 | `models.py` | `Source`, `Section`, `Citation` |
 
-`scripts/` holds the entry points and `data/` each corpus with its manifest.
+`scripts/` holds the entry points, `web/` the one-file demo page, and `data/`
+each corpus with its manifest.

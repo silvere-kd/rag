@@ -3,7 +3,12 @@ name = "rag-portfolio"
 version = "0.1.0"
 description = "French document-research assistant with measured retrieval, grounding and operating limits."
 requires-python = ">=3.11"
-dependencies = ["pypdf>=5.1", "numpy"]
+dependencies = [
+    "pypdf>=5.1",
+    "numpy",
+    "fastapi>=0.165.0",
+    "uvicorn>=0.55.0",
+]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
@@ -22,3 +27,8 @@ packages = ["src/rag_portfolio"]
 testpaths = ["tests"]
 addopts = "-q"
 pythonpath = ["src"]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+]

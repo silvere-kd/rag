@@ -108,6 +108,16 @@ REPAIR_PROMPT = (
 )
 
 
+class InvalidQuestionError(ValueError):
+    """The submitted question cannot be used.
+
+    A ValueError subclass so existing callers keep working, and its own class so
+    an HTTP layer can answer 422 for it without also claiming that a passage
+    carrying a frame tag is the visitor's fault. That one is a corpus problem
+    and keeps raising plain ValueError.
+    """
+
+
 class AnswerError(Exception):
     """A fault in producing a grounded answer. Never an abstention."""
 
@@ -140,6 +150,23 @@ class UngroundedCitationError(AnswerError):
         super().__init__(
             f"{source_id} quotes text absent from the passage: {excerpt[:80]!r}"
         )
+
+
+def validate_question(question: str) -> str:
+    """The question, stripped, or InvalidQuestionError saying why not.
+
+    One definition, called by answer_question, by build_messages and by any
+    caller that wants to reject bad input early. The HTTP layer calls it before
+    embedding, because an embedder failure would otherwise mask a 422 as a 503.
+    """
+    question = question.strip()
+    if not question:
+        raise InvalidQuestionError("question must not be blank")
+    if _FENCE_TAG.search(question):
+        raise InvalidQuestionError(
+            "the question contains a frame tag and cannot be fenced"
+        )
+    return question
 
 
 def contract_fingerprint() -> str:
@@ -195,10 +222,10 @@ def build_messages(question: str, evidence: dict[str, Section]) -> list[dict[str
     showing one invites the model to treat a weak nearest neighbour as weak
     support rather than as no support.
     """
-    # The question is checked too: whatever a visitor types lands inside
-    # <Question>, so a tag there can forge a passage and its id.
-    if _FENCE_TAG.search(question):
-        raise ValueError("the question contains a frame tag and cannot be fenced")
+    # Checked here as well as by the caller: whatever a visitor types lands
+    # inside <Question>, so a tag there can forge a passage and its id, and
+    # this is the point where that would happen.
+    question = validate_question(question)
 
     passages = []
     for label, section in evidence.items():
@@ -298,9 +325,7 @@ def answer_question(
     evidence; a provider failure, unparseable output or fabricated citation is
     not, and collapsing the two would let a crash count as a correct refusal.
     """
-    question = question.strip()
-    if not question:
-        raise ValueError("question must not be blank")
+    question = validate_question(question)
 
     # Labels for this answer only, never persistent identifiers.
     evidence = {

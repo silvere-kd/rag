@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rag-portfolio</title>
+<style>
+  :root {
+    --ink: #1a1a1a; --paper: #fbfaf8; --rule: #d8d4cc;
+    --quiet: #5e5a54; --accent: #1d4ed8; --warn: #8a4b00; --bad: #991b1b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ink: #e8e6e3; --paper: #16181c; --rule: #343842;
+      --quiet: #9a9893; --accent: #8ab4ff; --warn: #e0a85c; --bad: #f08f8f;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 2rem 1rem; background: var(--paper); color: var(--ink);
+    font: 16px/1.55 ui-serif, Georgia, "Times New Roman", serif;
+  }
+  main { max-width: 46rem; margin: 0 auto; }
+  h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
+  .sub { color: var(--quiet); margin: 0 0 1.75rem; font-size: .9rem; }
+  form { display: grid; gap: .75rem; margin-bottom: 1.5rem; }
+  .row { display: flex; gap: .75rem; flex-wrap: wrap; }
+  label { display: block; font-size: .78rem; letter-spacing: .04em;
+          text-transform: uppercase; color: var(--quiet); margin-bottom: .25rem; }
+  select, input[type=text], button {
+    font: inherit; padding: .5rem .6rem; color: var(--ink);
+    background: var(--paper); border: 1px solid var(--rule); border-radius: 3px;
+  }
+  .row > div { flex: 1 1 10rem; }
+  input[type=text] { width: 100%; }
+  button { cursor: pointer; border-color: var(--ink); }
+  button[disabled] { cursor: progress; color: var(--quiet); border-color: var(--rule); }
+  .status { min-height: 1.4rem; color: var(--quiet); font-size: .9rem; }
+  .panel { border: 1px solid var(--rule); border-left-width: 3px;
+           border-radius: 3px; padding: .9rem 1rem; margin-bottom: 1rem; }
+  .answered { border-left-color: var(--accent); }
+  .abstained { border-left-color: var(--quiet); }
+  .rejected { border-left-color: var(--warn); }
+  .failed { border-left-color: var(--bad); }
+  .panel h2 { font-size: .78rem; letter-spacing: .04em; text-transform: uppercase;
+              color: var(--quiet); margin: 0 0 .5rem; font-weight: 400; }
+  .answer { font-size: 1.05rem; margin: 0; }
+  .meta { color: var(--quiet); font-size: .85rem; }
+  ol { padding-left: 1.2rem; margin: .5rem 0 0; }
+  li { margin-bottom: .9rem; }
+  blockquote { margin: .35rem 0; padding-left: .7rem;
+               border-left: 2px solid var(--rule); font-style: italic; }
+  details summary { cursor: pointer; color: var(--quiet); font-size: .85rem; }
+  pre { white-space: pre-wrap; font: .85rem/1.5 ui-monospace, monospace;
+        background: color-mix(in srgb, var(--ink) 5%, transparent);
+        padding: .6rem; border-radius: 3px; overflow-x: auto; }
+  .against { display: grid; gap: .6rem; }
+  code { font: .9em ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<main>
+  <h1>rag-portfolio</h1>
+  <p class="sub">Posez une question en français. Chaque citation est vérifiée
+     dans le texte source avant d'être affichée.</p>
+
+  <form id="ask">
+    <div class="row">
+      <div>
+        <label for="corpus">Corpus</label>
+        <select id="corpus"></select>
+      </div>
+      <div>
+        <label for="version">Version</label>
+        <select id="version"></select>
+      </div>
+    </div>
+    <div>
+      <label for="question">Question</label>
+      <input type="text" id="question" autocomplete="off">
+    </div>
+    <div><button type="submit" id="submit">Demander</button></div>
+  </form>
+
+  <p class="status" id="status"></p>
+  <div id="result"></div>
+</main>
+
+<script>
+"use strict";
+
+const el = (id) => document.getElementById(id);
+const corpusSelect = el("corpus");
+const versionSelect = el("version");
+const statusLine = el("status");
+const result = el("result");
+const submit = el("submit");
+
+// Everything the server returns is written with textContent, never innerHTML:
+// passage text is document content, and a corpus can hold anything.
+function node(tag, text, className) {
+  const made = document.createElement(tag);
+  if (text !== undefined && text !== null) made.textContent = text;
+  if (className) made.className = className;
+  return made;
+}
+
+function panel(kind, heading) {
+  const box = node("div", undefined, "panel " + kind);
+  box.appendChild(node("h2", heading));
+  return box;
+}
+
+let catalog = [];
+
+// One suggestion per corpus, so the prefilled question matches the corpus the
+// page opens on. Asking about the ANTF deadline with the Constitution selected
+// returns an abstention, which looks like a broken demo.
+const SUGGESTED = {
+  constitution: "Quelle est la langue de la République ?",
+  fictional: "Quel est le délai d'instruction ?",
+};
+
+function suggestQuestion() {
+  const field = el("question");
+  const suggestion = SUGGESTED[corpusSelect.value];
+  if (!suggestion) return;
+  // Replaced only when the field still holds a suggestion, so a question
+  // someone typed survives a change of corpus.
+  const untouched = field.value === "" ||
+    Object.values(SUGGESTED).includes(field.value);
+  if (untouched) field.value = suggestion;
+}
+
+function fillVersions() {
+  versionSelect.replaceChildren();
+  catalog
+    .filter((entry) => entry.corpus_id === corpusSelect.value)
+    .forEach((entry) => {
+      const option = node("option", entry.version + " — " + entry.edition_label);
+      option.value = entry.version;
+      versionSelect.appendChild(option);
+    });
+}
+
+async function loadCatalog() {
+  statusLine.textContent = "Chargement des corpus…";
+  try {
+    const response = await fetch("/corpora");
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    catalog = (await response.json()).corpora;
+  } catch (error) {
+    statusLine.textContent = "";
+    result.replaceChildren(failurePanel(
+      "Catalogue indisponible",
+      "Impossible de charger /corpora : " + error.message));
+    submit.disabled = true;
+    return;
+  }
+  corpusSelect.replaceChildren();
+  [...new Set(catalog.map((entry) => entry.corpus_id))].forEach((id) => {
+    const option = node("option", id);
+    option.value = id;
+    corpusSelect.appendChild(option);
+  });
+  fillVersions();
+  suggestQuestion();
+  statusLine.textContent = catalog.length + " version(s) disponible(s).";
+}
+
+function failurePanel(heading, message) {
+  const box = panel("failed", heading);
+  box.appendChild(node("p", message));
+  return box;
+}
+
+function sourceLine(citation) {
+  const parts = [citation.text_id, citation.kind + " " + citation.number];
+  // Pages only when the corpus has them: Markdown has none.
+  if (citation.pages && citation.pages.length) {
+    parts.push("page(s) " + citation.pages.join(", "));
+  }
+  parts.push(citation.filename, "édition " + citation.edition_label,
+             "version " + citation.version);
+  return node("p", parts.join(" · "), "meta");
+}
+
+function citationList(citations) {
+  const list = document.createElement("ol");
+  citations.forEach((citation) => {
+    const item = document.createElement("li");
+    item.appendChild(sourceLine(citation));
+    item.appendChild(node("blockquote", "« " + citation.excerpt + " »"));
+    const details = document.createElement("details");
+    details.appendChild(node("summary", "Voir le passage entier"));
+    details.appendChild(node("pre", citation.passage));
+    item.appendChild(details);
+    list.appendChild(item);
+  });
+  return list;
+}
+
+function render(body) {
+  const where = node("p", body.corpus.corpus_id + " " + body.corpus.version
+                          + " · " + body.corpus.edition_label, "meta");
+
+  if (body.status === "answered") {
+    const box = panel("answered", "Réponse");
+    box.appendChild(node("p", body.answer, "answer"));
+    box.appendChild(where);
+    box.appendChild(node("h2", "Citations vérifiées"));
+    box.appendChild(citationList(body.citations));
+    return box;
+  }
+
+  if (body.status === "insufficient_evidence") {
+    const box = panel("abstained", "Pas de réponse");
+    box.appendChild(node("p", body.answer, "answer"));
+    box.appendChild(where);
+    return box;
+  }
+
+  if (body.status === "citation_rejected") {
+    // The answer is withheld on purpose: a rejected quote says nothing about
+    // whether the discarded answer was right.
+    const box = panel("rejected", "Citation refusée, réponse retenue");
+    box.appendChild(node("p",
+      "Le modèle a cité un extrait qui ne figure pas mot pour mot dans le "
+      + "passage. La réponse n'est pas affichée : un extrait refusé ne dit "
+      + "rien de la justesse de la réponse écartée."));
+    box.appendChild(where);
+    const against = node("div", undefined, "against");
+    against.appendChild(node("h2", "Extrait cité (" + body.failure.source_id + ")"));
+    against.appendChild(node("pre", body.failure.excerpt));
+    against.appendChild(node("h2", "Passage réel"));
+    against.appendChild(node("pre", body.failure.passage));
+    box.appendChild(against);
+    return box;
+  }
+
+  return failurePanel("Statut inattendu", String(body.status));
+}
+
+async function ask(event) {
+  event.preventDefault();
+  result.replaceChildren();
+  statusLine.textContent = "Interrogation du modèle…";
+  submit.disabled = true;
+  try {
+    const response = await fetch("/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        corpus: corpusSelect.value,
+        version: versionSelect.value,
+        question: el("question").value,
+      }),
+    });
+    const body = await response.json().catch(() => null);
+    if (!response.ok) {
+      const detail = body && body.detail;
+      const code = detail && detail.code ? detail.code : "HTTP " + response.status;
+      const message = detail && detail.message
+        ? detail.message
+        : JSON.stringify(body);
+      result.replaceChildren(failurePanel(
+        "Échec (" + response.status + " " + code + ")", message));
+      return;
+    }
+    result.replaceChildren(render(body));
+  } catch (error) {
+    result.replaceChildren(failurePanel("Erreur réseau", error.message));
+  } finally {
+    // In finally, so one failure does not leave the button disabled.
+    submit.disabled = false;
+    statusLine.textContent = "";
+  }
+}
+
+corpusSelect.addEventListener("change", () => {
+  fillVersions();
+  suggestQuestion();
+});
+el("ask").addEventListener("submit", ask);
+loadCatalog();
+</script>
+</body>
+</html>
