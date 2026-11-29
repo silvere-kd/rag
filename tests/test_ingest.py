@@ -626,17 +626,20 @@ def test_a_numberless_section_carries_the_title_alone():
 
 def test_every_ingested_text_id_has_a_title():
     # A new text in the corpus must declare one rather than inherit a worse
-    # configuration silently.
-    assert set(DOCUMENT_TITLES) == set(TEXT_IDS_BY_TITLE.values())
+    # configuration silently. A subset, not equality: DOCUMENT_TITLES also
+    # covers the Markdown corpus, whose ids come from its manifests.
+    assert set(TEXT_IDS_BY_TITLE.values()) <= set(DOCUMENT_TITLES)
+    assert all(title.strip() for title in DOCUMENT_TITLES.values())
 
 
 def test_a_text_without_a_declared_title_is_refused():
-    orphan = Section("antf-reglement", "article", "2", "Trente jours.", [], None,
+    # Not antf-reglement: that one now has a title. Any id nothing declares.
+    orphan = Section("code-civil-1804", "article", "2", "Trente jours.", [], None,
                      FAKE_SOURCE)
 
     # Falling back to the slug is NOT neutral: measured, it puts SM-04's gold at
     # rank 4 instead of 1. A silent fallback degrades retrieval invisibly.
-    with pytest.raises(ValueError, match="antf-reglement"):
+    with pytest.raises(ValueError, match="code-civil-1804"):
         embedding_text(orphan)
 
 

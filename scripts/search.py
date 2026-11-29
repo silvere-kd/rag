@@ -1,67 +1,107 @@
-"""Ask the corpus a question, end to end.
+"""Ask one corpus version a question, end to end.
 
-    PYTHONPATH=src python scripts/search.py "Quelle est la langue de la R\u00e9publique ?"
+    uv run python scripts/search.py "Quelle est la langue de la République ?"
+    uv run python scripts/search.py --corpus fictional --version v1 \\
+        "Quel est le délai d'instruction ?"
+    uv run python scripts/search.py --corpus fictional --version v2 \\
+        "Quel est le délai d'instruction ?"
 
-Needs a running Ollama host with both models pulled. Nothing is persisted: this
-is the demonstration, not the measured baseline.
+The last two ask the same question of two versions of the same document and get
+thirty days and forty-five days, because the rule changed between them. The
+model says it does not know the ANTF documents, so the answer has to come from
+the version that was loaded.
+
+Needs a running Ollama host with both models pulled. Each corpus version keeps
+its own vector index, so only the question is embedded on a second run.
 """
+import argparse
 import sys
 from pathlib import Path
 
 from rag_portfolio.answer import AnswerError, answer_question
-from rag_portfolio.config import CONSTITUTION_DIR, EMBED_MODEL, INDEX_FILENAME, TOP_K
+from rag_portfolio.config import DATA_DIR, EMBED_MODEL, TOP_K
+from rag_portfolio.corpus import corpus_directories, load_corpus, vectors_for
 from rag_portfolio.embed import embed_passages, model_digest
 from rag_portfolio.generate import DEFAULT_MODEL, ollama_generator
-from rag_portfolio.index import IndexMismatchError, load_index, save_index
-from rag_portfolio.ingest import embedding_text, ingest_pdf
 from rag_portfolio.ollama import OllamaError
 from rag_portfolio.retrieve import rank_sections
 
-CORPUS = CONSTITUTION_DIR
-INDEX = CORPUS / INDEX_FILENAME
 K = TOP_K
-DEFAULT_QUESTION = "Quelle est la langue de la R\u00e9publique ?"
+DEFAULT_QUESTION = "Quelle est la langue de la République ?"
 
 
-def embed_corpus(inputs: list[str], digest: str) -> list[list[float]]:
-    """Embed every passage and save the index for next time."""
-    vectors = embed_passages(inputs, model=EMBED_MODEL)["vectors"]
-    fingerprint = save_index(INDEX, inputs, vectors, EMBED_MODEL, digest)
-    print(f"index: wrote {INDEX.name} ({len(vectors)} vectors, {fingerprint[:12]})")
-    return vectors
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse the command line. argv is injected so the tests can supply one."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--corpus", default="constitution",
+                        help="corpus_id as its manifest declares it")
+    parser.add_argument("--version",
+                        help="required when the corpus has more than one version")
+    parser.add_argument("question", nargs="*", help="the question, in French")
+    return parser.parse_args(argv)
 
 
-def main() -> None:
-    question = " ".join(sys.argv[1:]).strip() or DEFAULT_QUESTION
+def question_from(args: argparse.Namespace) -> str:
+    return " ".join(args.question).strip() or DEFAULT_QUESTION
 
-    sections = ingest_pdf(CORPUS)
+
+def select_directory(
+    available: dict[tuple[str, str], Path], corpus: str, version: str | None
+) -> tuple[Path, str]:
+    """The one directory this corpus and version name, or a ValueError saying why not.
+
+    No "latest" fallback. v1 and v2 of the fictional corpus answer the same
+    question differently, so guessing which one was meant would produce a
+    confident answer from a version nobody asked for.
+    """
+    versions = sorted(v for (c, v) in available if c == corpus)
+    if not versions:
+        raise ValueError(
+            f"no corpus named {corpus!r}; on disk: "
+            f"{', '.join(sorted({c for c, _ in available}))}"
+        )
+    if version is None:
+        if len(versions) > 1:
+            raise ValueError(
+                f"{corpus} has versions {', '.join(versions)}; "
+                f"choose one with --version"
+            )
+        version = versions[0]
+    elif version not in versions:
+        raise ValueError(
+            f"{corpus} has no version {version!r}; available: {', '.join(versions)}"
+        )
+    return available[(corpus, version)], version
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    question = question_from(args)
+
+    # Resolved before anything touches Ollama: an argument mistake should not
+    # cost an embedding run or a model load.
+    try:
+        directory, version = select_directory(
+            corpus_directories(DATA_DIR), args.corpus, args.version
+        )
+    except ValueError as exc:
+        raise SystemExit(str(exc))
+
+    sections = load_corpus(directory)
     digest = model_digest(EMBED_MODEL)
-    print(f"{len(sections)} sections from {CORPUS.name}")
+    print(f"corpus: {args.corpus} {version} ({len(sections)} passages)")
     print(f"embedding: {EMBED_MODEL} ({digest[:12]})")
     print(f"generation: {DEFAULT_MODEL}")
-
-    # embedding_text, not section.text: the document title goes to the embedder
-    # so a question naming a text can find its articles. The model still sees
-    # only section.text, and citations are still checked against section.text.
-    inputs = [embedding_text(section) for section in sections]
-
-    try:
-        passage_vectors = load_index(INDEX, inputs, EMBED_MODEL, digest)
-        print(f"index: reused {INDEX.name}")
-    except FileNotFoundError:
-        # Absent is normal on a first run.
-        passage_vectors = embed_corpus(inputs, digest)
-    except IndexMismatchError as exc:
-        # Stale is news. Rebuilding silently would hide a corpus or renderer
-        # change; refusing outright would make the script useless.
-        print(f"index: stale, rebuilding -- {exc}")
-        passage_vectors = embed_corpus(inputs, digest)
+    passage_vectors = vectors_for(
+        directory, sections, digest, model=EMBED_MODEL,
+        report=lambda line: print(f"index: {line}"),
+    )
 
     query_vector = embed_passages([question], model=EMBED_MODEL)["vectors"][0]
     hits = rank_sections(query_vector, sections, passage_vectors, k=K)
 
     print(f"\nQuestion : {question}\n")
-    print(f"Passages retrouv\u00e9s (les {K} plus proches) :")
+    print(f"Passages retrouvés (les {len(hits)} plus proches) :")
     for index, (section, score) in enumerate(hits, start=1):
         print(
             f"  [S{index}] {score:.3f}  {section.text_id}"
@@ -73,17 +113,17 @@ def main() -> None:
     except (AnswerError, OllamaError) as exc:
         # Shown rather than swallowed: a fabricated citation or an unreachable
         # host must not be mistaken for the model declining to answer.
-        print(f"\n\u00c9CHEC {type(exc).__name__}: {exc}")
+        print(f"\nÉCHEC {type(exc).__name__}: {exc}")
         raise SystemExit(1)
 
     print(f"\nStatut : {result['status']}  (tentatives : {result['attempts']})")
-    print(f"\nR\u00e9ponse : {result['answer']}")
+    print(f"\nRéponse : {result['answer']}")
 
     if not result["citations"]:
-        print("\nAucune citation : rien n'est affirm\u00e9 sur la base de ces passages.")
+        print("\nAucune citation : rien n'est affirmé sur la base de ces passages.")
         return
 
-    print("\nCitations v\u00e9rifi\u00e9es dans le texte source :")
+    print("\nCitations vérifiées dans le texte source :")
     for citation in result["citations"]:
         section = citation.section
         print(
@@ -92,10 +132,11 @@ def main() -> None:
         )
         print(
             f"        {section.source.filename}"
-            f"  \u2014  \u00e9dition {section.source.edition_label}"
+            f"  —  édition {section.source.edition_label}"
+            f"  —  version {section.source.version}"
         )
-        print(f"        \u00ab {citation.excerpt} \u00bb")
+        print(f"        « {citation.excerpt} »")
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -125,6 +125,9 @@ def score_case(case: dict, hits: list, result=None, error=None) -> dict:
     row["citations"] = [
         {"source_id": c.source_id, "text_id": c.section.text_id,
          "article": normalise_article(c.section.number),
+         # The version makes a cross-version citation detectable. Without it a
+         # check for one has nothing to read and passes vacuously.
+         "version": c.section.source.version,
          "pages": c.section.page_numbers, "excerpt": c.excerpt}
         for c in result["citations"]
     ]

@@ -215,3 +215,19 @@ def test_every_outcome_name_is_reachable():
     }
 
     assert produced == set(OUTCOMES)
+
+
+def test_a_citation_records_the_version_it_came_from():
+    # So a cross-version citation is detectable. A check that reads a field
+    # nothing writes passes without testing anything.
+    v2 = Source("fictional", "v2", "ANTF v2 (fictif)", "reglement-antf.md", "1" * 64)
+    passage = Section("antf-reglement", "article", "2",
+                      "Un delai de quarante-cinq jours.", [], None, v2)
+    citation = Citation("S1", "quarante-cinq jours", passage)
+
+    row = score_case(case(elements=("quarante-cinq",), gold=(("antf-reglement", "2"),)),
+                     [(passage, 0.8)],
+                     result=answered("Quarante-cinq jours.", [citation]))
+
+    assert row["citations"][0]["version"] == "v2"
+    assert row["outcome"] == "grounded"

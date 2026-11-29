@@ -2,23 +2,29 @@
 
 ## Purpose
 
-Ask questions in French about the French Constitution and get answers whose citations
-code has checked against the source text. The model is told to abstain when the
-passages do not support an answer.
+Ask questions in French about a document set and get answers whose citations code
+has checked against the source text. The model is told to abstain when the passages
+do not support an answer.
 
-The corpus is 40 pages holding four distinct texts, split into 159 passages.
+Two corpora. The French Constitution as published on 1 January 2015: one PDF, 40
+pages, four distinct texts, 159 passages. And a pair of short invented Markdown
+documents kept in two versions, one rule apart, which is how the project shows that
+an answer follows the version it was given.
 
 ## How it works
 
 ```
-PDF -> passages -> embed (title + body) -> rank by cosine -> prompt -> verify quotes
+document -> passages -> embed (title + body) -> rank by cosine -> prompt -> verify quotes
 ```
 
-Each passage is embedded with its document title attached, which matters because
-three of these texts each contain an article 1 and the fourth a paragraph 1. The model receives the passage alone, labelled
-`S1`, `S2`, fenced inside `<Passage>` elements, and answers in JSON constrained by a
-schema. Code then checks that every cited label was supplied and every quoted excerpt
-appears in the passage it was attributed to. A failed check raises; a refusal does not.
+Each passage is embedded with its document title attached. Both corpora need that:
+three of the Constitution's four texts open with an article 1, and so do both ANTF
+documents, so a passage body alone cannot say which document it came from.
+
+The model receives the passage without that title, labelled `S1`, `S2`, fenced inside
+`<Passage>` elements, and answers in JSON constrained by a schema. Code then checks
+that every cited label was supplied and every quoted excerpt appears in the passage it
+was attributed to. A failed check raises; a refusal does not.
 
 Needs [Ollama](https://ollama.com) with `bge-m3` and `gemma4:12b` pulled.
 
@@ -28,6 +34,20 @@ uv run pytest                                  # the whole suite, no network nee
 uv run python scripts/search.py "Quelle est la langue de la République ?"
 ```
 
+Ask two versions of one document the same question:
+
+```bash
+uv run python scripts/search.py --corpus fictional --version v1 \
+    "Quel est le délai d'instruction ?"       # trente jours
+
+uv run python scripts/search.py --corpus fictional --version v2 \
+    "Quel est le délai d'instruction ?"       # quarante-cinq jours
+```
+
+The model says it does not know these invented documents, so the answer comes from
+the version that was loaded, and the citation names it. Omitting `--version` where a
+corpus has several is an error, never a guess.
+
 Measurements and findings live in the comments beside the code that produced them.
 
 ## Layout
@@ -35,6 +55,7 @@ Measurements and findings live in the comments beside the code that produced the
 | File | Job |
 | --- | --- |
 | `config.py` | models, k, paths, and the Ollama host |
+| `corpus.py` | loads one corpus version and its vectors |
 | `ingest.py` | PDF to passages; builds the embedding input |
 | `measure.py` | token counts against an embedding model's budget |
 | `embed.py` | Ollama `/api/embed`, truncation refused |
@@ -45,4 +66,4 @@ Measurements and findings live in the comments beside the code that produced the
 | `evaluate.py` | scores a run and writes the baseline |
 | `models.py` | `Source`, `Section`, `Citation` |
 
-`scripts/` holds the entry points and `data/` the corpus with its manifest.
+`scripts/` holds the entry points and `data/` each corpus with its manifest.

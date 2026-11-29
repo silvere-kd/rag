@@ -24,6 +24,10 @@ DOCUMENT_TITLES = {
     "charte-environnement-2004": "Charte de l'environnement de 2004",
     "preambule-1946": "Préambule de la Constitution du 27 octobre 1946",
     "declaration-1789": "Déclaration des droits de l'homme et du citoyen du 26 août 1789",
+    # The fictional corpus. Both files carry an Article premier and an Article 2,
+    # so without these titles their vectors would be near-indistinguishable.
+    "antf-reglement": "Règlement intérieur de l'Agence nationale des transports fluviaux (ANTF)",
+    "antf-bareme": "Barème des redevances de l'ANTF",
 }
 _KEYWORD = re.compile(r"^\s*article\s+(premier|1er|\d+(?:-\d+)?)\b", re.IGNORECASE)
 _NUMBERED_PARAGRAPH = re.compile(r"^\s*(\d+)\s*\.")
@@ -42,6 +46,9 @@ ARTICLE_PATTERNS = {
 # Only the Constitution carries these; nothing else in the document opens a line
 # with "Titre". The numeral is deliberately not parsed: the heading is context text,
 # not an identifier, which is why "Titre XI BIS" needs no special case.
+# A Markdown article heading. The capture group feeds normalize_article_id, the
+# same one the PDF path uses, so "Article premier" becomes "1" in both.
+_MD_ARTICLE = re.compile(r"^##\s+Article\s+(premier|1er|\d+(?:-\d+)?)\s*$", re.IGNORECASE)
 _TITLE_HEADING = re.compile(r"^\s*titre\b", re.IGNORECASE)
 
 _ROMAN_VALUES = {"I": 1, "V": 5, "X": 10, "L": 50}
@@ -214,23 +221,82 @@ def file_sha256(path: Path) -> str:
     with open(path, 'rb') as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
-def load_sources(source_path: Path) -> list[Source]:
-    sources: list[Source] = []
+def load_entries(source_path: Path) -> list[tuple[Source, dict]]:
+    """Each file in the manifest, paired with its own entry.
+
+    The entry carries `kind` and `text_id`, which the Markdown reader needs and
+    load_sources discards. One definition of how a manifest becomes a Source,
+    so the two readers cannot disagree about provenance.
+    """
     manifest_path = source_path / "manifest.json"
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
 
     # data describes the corpus once; entry describes one file within it.
-    for entry in data["files"]:
-        sources.append(
+    return [
+        (
             Source(
                 data["corpus_id"],
                 data["version"],
                 data["edition_label"],
                 entry["filename"],
                 file_sha256(source_path / entry["filename"]),
-            )
+            ),
+            entry,
         )
-    return sources
+        for entry in data["files"]
+    ]
+
+
+def load_sources(source_path: Path) -> list[Source]:
+    return [source for source, _ in load_entries(source_path)]
+
+
+def ingest_markdown(path: Path, source: Source, text_id: str) -> list[Section]:
+    """Split one Markdown file at its `## Article ...` headings.
+
+    The heading stays in the passage, as the PDF's passages keep their own
+    "ARTICLE  2." marker, which keeps citation excerpts and the display
+    consistent across the two corpora. The H1 and anything before the first
+    article are skipped: the H1 is the document title, which embedding_text
+    prepends to every passage anyway.
+
+    page_numbers is empty because Markdown has no physical pages. Soft wraps
+    inside a body are left alone, like the PDF's line breaks, since quote
+    matching ignores whitespace.
+    """
+    sections: list[Section] = []
+    number: str | None = None
+    body: list[str] = []
+
+    def close() -> None:
+        if number is None:
+            return
+        text = "\n".join(body).rstrip()
+        sections.append(
+            Section(text_id, "article", number, text, [], None, source)
+        )
+
+    for line in path.read_text(encoding="utf-8").splitlines():
+        match = _MD_ARTICLE.match(line)
+        if match:
+            close()
+            number, body = normalize_article_id(match.group(1)), [line]
+        elif number is not None:
+            body.append(line)
+    close()
+    return sections
+
+
+def ingest_markdown_dir(source_dir: Path) -> list[Section]:
+    """Every Markdown file one version directory declares, in manifest order."""
+    return [
+        section
+        for source, entry in load_entries(source_dir)
+        if entry["kind"] == "markdown"
+        for section in ingest_markdown(
+            source_dir / entry["filename"], source, entry["text_id"]
+        )
+    ]
 
 def ingest_pdf(source_dir: Path) -> list[Section]:
     list_sections: list[Section] = []
