@@ -8,7 +8,6 @@ wheels/
 
 # Virtual environments
 .venv
-rag/
 data/**/chunks.jsonl
 out/
 
