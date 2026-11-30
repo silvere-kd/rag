@@ -152,6 +152,29 @@ class UngroundedCitationError(AnswerError):
         )
 
 
+# Emphasis the model wraps its prose in. Measured on ministral-3:14b: 9 of 16
+# answers contained "**", as in "délivre les **autorisations de navigation
+# commerciale** sur les voies". The page renders answers with textContent, so a
+# reader sees the asterisks.
+#
+# Only paired markers are removed, so "2 * 3" and a lone asterisk survive. This
+# is applied to the answer text ONLY. An excerpt must stay exactly as the model
+# produced it, because _resolve matches it against the passage: stripping there
+# would let a quote pass that the passage does not contain.
+_EMPHASIS = (
+    re.compile(r"\*\*(.+?)\*\*", re.DOTALL),
+    re.compile(r"\*(.+?)\*", re.DOTALL),
+    re.compile(r"`(.+?)`", re.DOTALL),
+)
+
+
+def plain_prose(text: str) -> str:
+    """The answer with paired markdown emphasis unwrapped."""
+    for pattern in _EMPHASIS:
+        text = pattern.sub(r"\1", text)
+    return text
+
+
 def validate_question(question: str) -> str:
     """The question, stripped, or InvalidQuestionError saying why not.
 
@@ -373,7 +396,7 @@ def answer_question(
     answered = payload["status"] == "answered"
     return {
         "status": payload["status"],
-        "answer": payload["answer"].strip() if answered else NO_ANSWER,
+        "answer": plain_prose(payload["answer"].strip()) if answered else NO_ANSWER,
         "citations": citations,
         "attempts": attempts,
         "prompt": build_messages(question, evidence),

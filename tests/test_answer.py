@@ -7,6 +7,7 @@ from rag_portfolio.answer import (
     NO_ANSWER,
     AnswerError,
     InvalidQuestionError,
+    plain_prose,
     normalise,
     GenerationFormatError,
     UngroundedCitationError,
@@ -410,3 +411,42 @@ def test_a_passage_carrying_a_tag_is_not_blamed_on_the_question():
 
     assert not isinstance(caught.value, InvalidQuestionError)
     assert "S1" in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ("les **autorisations** sont", "les autorisations sont"),
+        ("un *delai* de trente jours", "un delai de trente jours"),
+        ("la valeur `cinq mille`", "la valeur cinq mille"),
+        ("**tout** est *marque*", "tout est marque"),
+        # Unpaired markers are prose, not markup.
+        ("2 * 3 font six", "2 * 3 font six"),
+        ("une etoile * seule", "une etoile * seule"),
+        ("rien a changer", "rien a changer"),
+    ],
+)
+def test_paired_emphasis_is_unwrapped(raw, expected):
+    assert plain_prose(raw) == expected
+
+
+def test_the_answer_is_plain_but_the_excerpt_is_not(hits):
+    # Measured on ministral-3:14b: 9 of 16 answers carried "**". Stripping the
+    # excerpt instead would let a quote pass that the passage does not contain.
+    quote = "La langue de la République est le français."
+    generate = scripted(answered(f"La langue est le **français**.",
+                                 [{"source_id": "S1", "excerpt": quote}]))
+
+    result = answer_question("Question ?", hits, generate)
+
+    assert result["answer"] == "La langue est le français."
+    assert result["citations"][0].excerpt == quote
+
+
+def test_an_emphasised_excerpt_is_still_rejected(hits):
+    # The excerpt is matched verbatim, so markup in it is a failed quote and
+    # must stay a failed quote.
+    with pytest.raises(UngroundedCitationError):
+        answer_question("Question ?", hits, scripted(answered(
+            "x", [{"source_id": "S1",
+                   "excerpt": "La langue de la **République** est le français."}])))

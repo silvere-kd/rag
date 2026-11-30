@@ -24,7 +24,12 @@ EVAL_DIR = ROOT / "eval"
 OLLAMA_HOST = os.environ.get("OLLAMA_BASE_URL", "http://host.docker.internal:11434")
 
 EMBED_MODEL = "bge-m3:latest"
-GENERATION_MODEL = "gemma4:12b"
+# Measured over 20 cases: gemma4:12b rejected 2 citations by mis-transcribing a
+# quoted word (sociaux for sociales, tonneux for tonneaux), on two corpora with
+# two different error shapes. ministral-3:14b quoted all 16 answerable cases
+# correctly. It does put markdown emphasis in its prose, which answer_question
+# strips; a fabricated quote cannot be repaired that way.
+GENERATION_MODEL = "ministral-3:14b"
 TOP_K = 5
 
 # The name of the saved vector index inside a corpus directory. One per corpus

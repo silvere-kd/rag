@@ -26,7 +26,7 @@ The model receives the passage without that title, labelled `S1`, `S2`, fenced i
 that every cited label was supplied and every quoted excerpt appears in the passage it
 was attributed to. A failed check raises; a refusal does not.
 
-Needs [Ollama](https://ollama.com) with `bge-m3` and `gemma4:12b` pulled.
+Needs [Ollama](https://ollama.com) with `bge-m3` and `ministral-3:14b` pulled.
 
 ```bash
 uv sync --extra dev
