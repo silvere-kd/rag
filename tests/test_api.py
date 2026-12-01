@@ -441,32 +441,30 @@ def test_an_injected_preparer_still_takes_no_arguments():
     assert preparer.calls == 1
 
 
-def test_each_corpus_is_announced_before_its_vectors_are_built(capsys):
+def test_each_corpus_is_announced_before_its_vectors_are_built(monkeypatch):
     # A cold start spends its wait inside vectors_for, so the announcement has
     # to come first or the wait is silent.
-    from rag_portfolio.api import prepare_corpora
-
-    said = []
-    order = []
-
-    def spy(line):
-        said.append(line)
-
+    #
+    # model_digest is stubbed as well. Faking only vectors_for left
+    # prepare_corpora calling Ollama for the digest, which passed on a host
+    # with Ollama running and failed in CI. monkeypatch also restores both
+    # without a hand-rolled try/finally.
     import rag_portfolio.api as api
 
+    said: list[str] = []
+    order: list[int] = []
+
     def fake_vectors_for(directory, sections, digest, model=None, report=None):
-        order.append(("embed", len(said)))
+        order.append(len(said))
         if report:
             report("wrote vectors.json")
         return [[1.0] for _ in sections]
 
-    original = api.vectors_for
-    api.vectors_for = fake_vectors_for
-    try:
-        prepare_corpora(report=spy)
-    finally:
-        api.vectors_for = original
+    monkeypatch.setattr(api, "model_digest", lambda _model: "test-digest")
+    monkeypatch.setattr(api, "vectors_for", fake_vectors_for)
+
+    api.prepare_corpora(report=said.append)
 
     # At least one message was already printed when the first embed began.
-    assert order and order[0][1] >= 1
+    assert order and order[0] >= 1
     assert any("passages" in line for line in said)
