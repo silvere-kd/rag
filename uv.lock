@@ -718,9 +718,6 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-dev = [
-    { name = "pytest" },
-]
 tokenizer-check = [
     { name = "transformers" },
 ]
@@ -728,6 +725,7 @@ tokenizer-check = [
 [package.dev-dependencies]
 dev = [
     { name = "httpx" },
+    { name = "pytest" },
 ]
 
 [package.metadata]
@@ -735,14 +733,16 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.165.0" },
     { name = "numpy" },
     { name = "pypdf", specifier = ">=5.1" },
-    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
     { name = "transformers", marker = "extra == 'tokenizer-check'", specifier = ">=4.40" },
     { name = "uvicorn", specifier = ">=0.55.0" },
 ]
-provides-extras = ["dev", "tokenizer-check"]
+provides-extras = ["tokenizer-check"]
 
 [package.metadata.requires-dev]
-dev = [{ name = "httpx", specifier = ">=0.29.0" }]
+dev = [
+    { name = "httpx", specifier = ">=0.29.0" },
+    { name = "pytest", specifier = ">=8" },
+]
 
 [[package]]
 name = "regex"

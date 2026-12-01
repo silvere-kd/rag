@@ -2,7 +2,7 @@
 
 Needs the tokenizer-check extra, which is deliberately not a runtime dependency:
 
-    uv run --extra dev --extra tokenizer-check python scripts/measure_tokenizer_fit.py
+    uv run --extra tokenizer-check python scripts/measure_tokenizer_fit.py
 
 Tokenizer files only. No model weights are downloaded and no inference runs.
 

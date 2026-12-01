@@ -11,9 +11,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
-# Only scripts/measure_tokenizer_fit.py needs this. Kept out of the runtime path
-# so a clean clone can ingest and test without downloading a tokenizer.
+# Only scripts/measure_tokenizer_fit.py needs this. Kept out of the default
+# install so a clean clone can ingest and test without downloading a tokenizer.
 tokenizer-check = ["transformers>=4.40"]
 
 [build-system]
@@ -28,7 +27,12 @@ testpaths = ["tests"]
 addopts = "-q"
 pythonpath = ["src"]
 
+# A dependency group rather than an optional extra, so `uv run pytest` works in
+# a fresh clone with no flags. These lived in two places called "dev": pytest in
+# [project.optional-dependencies], which uv does not install by default, and
+# httpx here, which it does. A clean checkout got httpx and no pytest.
 [dependency-groups]
 dev = [
     "httpx>=0.29.0",
+    "pytest>=8",
 ]

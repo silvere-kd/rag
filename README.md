@@ -29,7 +29,6 @@ was attributed to. A failed check raises; a refusal does not.
 Needs [Ollama](https://ollama.com) with `bge-m3` and `ministral-3:14b` pulled.
 
 ```bash
-uv sync --extra dev
 uv run pytest                                  # the whole suite, no network needed
 uv run python scripts/search.py "Quelle est la langue de la République ?"
 ```
