@@ -11,6 +11,9 @@ pages, four distinct texts, 159 passages. And a pair of short invented Markdown
 documents kept in two versions, one rule apart, which is how the project shows that
 an answer follows the version it was given.
 
+Tested on those corpora: 159 Constitution passages and seven per ANTF version.
+Behaviour on longer documents or larger collections has not been evaluated.
+
 ## How it works
 
 ```
